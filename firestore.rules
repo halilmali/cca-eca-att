@@ -1,0 +1,91 @@
+rules_version = '2';
+
+// CCA–ECA Attendance — Firestore security rules
+//
+//  users/{email}   – one doc per account, keyed by the sign-in email.
+//                    A signed-in Google user may create their own doc ONLY
+//                    as role 'admin', only while no doc exists yet, and ONLY
+//                    if their email is listed in isBootstrapAdmin() below.
+//                    This is the first-admin bootstrap — keep that list in
+//                    sync with js/config.js → bootstrapAdminEmails. Nobody
+//                    else can self-register; all other accounts are created
+//                    by admins.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isRegistered() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.token.email));
+    }
+
+    function isAdmin() {
+      return isRegistered() &&
+        get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.role == 'admin';
+    }
+
+    // First-admin bootstrap allowlist — intentionally EMPTY so no personal
+    // email is committed to the repo. The first administrator is created in
+    // the Firestore console (README §1.9); further admins are added in-app
+    // (Admin → Admins). To re-enable first-sign-in bootstrap, list the
+    // email(s) here AND in js/config.js → bootstrapAdminEmails, then deploy.
+    function isBootstrapAdmin() {
+      return request.auth.token.email in [];
+    }
+
+    // ---- users ----
+    // Everyone may read their own record (even before it exists, so the
+    // first-run admin can be bootstrapped); admins may read the full list
+    // (Admin → Teachers needs it). Teachers cannot read other staff records.
+    // Creates are allowed for:
+    //   (a) admins creating teacher OR admin records (Admin → Teachers / Admins), and
+    //   (b) a brand-new user self-creating their own admin record, but ONLY
+    //       if their email is in the isBootstrapAdmin() allowlist above.
+    match /users/{email} {
+      allow read: if signedIn() && (request.auth.token.email == email || isAdmin());
+      allow create: if
+        (isAdmin() && request.resource.data.role in ['teacher', 'admin']) ||
+        (signedIn() &&
+          request.auth.token.email == email &&
+          request.resource.data.role == 'admin' &&
+          !exists(/databases/$(database)/documents/users/$(request.auth.token.email)) &&
+          isBootstrapAdmin());
+      allow update, delete: if isAdmin();
+    }
+
+    // ---- activities ----
+    match /activities/{id} {
+      allow read: if isRegistered();
+      allow write: if isAdmin();
+    }
+
+    // ---- students ----
+    match /students/{id} {
+      allow read: if isRegistered();
+      allow write: if isAdmin();
+    }
+
+    // ---- attendance ----
+    // Only one of the activity's teachers in charge (or an admin) may record
+    // attendance, and records must carry the caller's own email. An activity
+    // may list multiple teachers (teacherIds[]); legacy activities that still
+    // use the singular teacherId are accepted too.
+    function isTeacherOfActivity(activityId) {
+      let data = get(/databases/$(database)/documents/activities/$(activityId)).data;
+      return signedIn() && (
+        data.teacherId == request.auth.token.email ||
+        ('teacherIds' in data && request.auth.token.email in data.teacherIds)
+      );
+    }
+    match /attendance/{id} {
+      allow read: if isRegistered();
+      allow create, update: if isRegistered() &&
+        request.resource.data.recordedByEmail == request.auth.token.email &&
+        (isAdmin() || isTeacherOfActivity(request.resource.data.activityId));
+      // on delete the incoming doc is null, so read the activity from resource
+      allow delete: if isRegistered() && (isAdmin() || isTeacherOfActivity(resource.data.activityId));
+    }
+  }
+}

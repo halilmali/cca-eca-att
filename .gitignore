@@ -1,0 +1,33 @@
+# --- Never commit real credentials ---
+# If you ever add Firebase service-account keys or .env files, they must stay out of the repo.
+*.key
+*.p12
+*.pem
+*-firebase-adminsdk-*.json
+serviceAccountKey.json
+service-account*.json
+credentials*.json
+.env
+.env.*
+
+# --- Firebase tooling / local state ---
+.firebase/
+.firebaserc
+firebase-debug.log
+firebase-debug.*.log
+
+# --- Node / build ---
+node_modules/
+dist/
+build/
+
+# --- Logs ---
+*.log
+npm-debug.log*
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
