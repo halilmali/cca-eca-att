@@ -4,7 +4,7 @@ A school attendance app for **CCAs and ECAs** (co-curricular & extra-curricular 
 
 - **Teachers** sign in with Google, see only the roster for their CCA/ECA sessions *on that day*, and mark each student **Present / Late / Absent (with valid reason) / Absent (no reason)**. Quick **All present / All absent** buttons included.
 - For absent/late students, teachers can **email the parent, the Classroom Teacher (CT), or both** — straight from the app, through the teacher's own Google account (Gmail API, `gmail.send` scope granted during sign-in). No email server needed.
-- **Admins** manage activities (CCA/ECA, days, time, teacher), teachers (the email whitelist), students (with parent & CT emails, enrollments), and view **absence reports by activity with Excel (.xls) export**.
+- **Admins** manage activities (CCA/ECA, days, time, teacher(s)), teachers (the email whitelist), administrators, students (with parent & CT emails, enrollments), see which of today's activities still need attendance (**Attendance due**), and view **absence reports by activity with Excel (.xls) export**.
 
 **Stack:** Plain HTML/CSS/JS (no build step) + Firebase (Auth + Firestore) + Gmail API + SheetJS.
 

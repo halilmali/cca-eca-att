@@ -6,7 +6,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { CONFIG, isConfigured } from "./config.js";
 import { loginWithGoogle, resolveSession, setSession, logout } from "./auth.js";
 import { renderAttendanceView, renderHistoryView } from "./teacher.js";
-import { renderAdminView } from "./admin.js";
+import { renderAdminView, renderPendingView } from "./admin.js";
 import { renderReportsView } from "./reports.js";
 import { escapeHtml, toast, $ } from "./ui.js";
 
@@ -22,6 +22,7 @@ $("#sidebar-school").textContent = CONFIG.schoolName;
 const ICONS = {
   today: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4M16 2v4M3 10h18"/><rect x="3" y="4" width="18" height="18" rx="2"/></svg>`,
   history: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>`,
+  pending: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
   activities: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>`,
   teachers: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
   admins: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>`,
@@ -32,6 +33,7 @@ const ICONS = {
 const NAV = [
   { view: "today", label: "Today's attendance", icon: "today", roles: ["teacher", "admin"] },
   { view: "history", label: "My history", icon: "history", roles: ["teacher", "admin"] },
+  { view: "pending", label: "Attendance due", icon: "pending", roles: ["admin"] },
   { view: "activities", label: "Activities", icon: "activities", roles: ["admin"] },
   { view: "teachers", label: "Teachers", icon: "teachers", roles: ["admin"] },
   { view: "admins", label: "Admins", icon: "admins", roles: ["admin"] },
@@ -42,6 +44,7 @@ const NAV = [
 const RENDERERS = {
   today: renderAttendanceView,
   history: renderHistoryView,
+  pending: renderPendingView,
   activities: (c, h) => renderAdminView(c, h, "activities"),
   teachers: (c, h) => renderAdminView(c, h, "teachers"),
   admins: (c, h) => renderAdminView(c, h, "admins"),

@@ -9,6 +9,8 @@ import {
   setActivityStudents,
   activityTeacherEmails,
   activityTeacherNames,
+  getStudentsForActivity,
+  getAttendanceMap,
   listUsers,
   createTeacher,
   updateTeacher,
@@ -23,6 +25,9 @@ import {
   syncStudentActivityIds,
 } from "./data.js";
 import {
+  todayStr,
+  todayDayNum,
+  fmtDateLabel,
   fmtDaysShort,
   escapeHtml,
   toast,
@@ -69,6 +74,85 @@ async function openTab(tab, content) {
   else if (tab === "teachers") await renderTeachersTab(content);
   else if (tab === "admins") await renderAdminsTab(content);
   else if (tab === "students") await renderStudentsTab(content);
+}
+
+// ---------------------------------------------------------------------------
+//  Attendance due (admin): today's scheduled activities still missing attendance
+// ---------------------------------------------------------------------------
+export async function renderPendingView(container, headerEl) {
+  headerEl.innerHTML = `
+    <h1 class="view-title">Attendance due</h1>
+    <p class="view-sub">${fmtDateLabel(todayStr())} — activities scheduled today whose attendance is still missing or incomplete</p>`;
+
+  showLoading(container, "Checking today's attendance…");
+
+  const all = await listActivities();
+  const today = todayStr();
+  const dayNum = todayDayNum();
+  const todays = all.filter((a) => (a.days || []).includes(dayNum));
+
+  // An activity counts as "due" when not every enrolled student has a
+  // recorded status for today (skipping empty rosters — nothing to mark).
+  const due = [];
+  for (const a of todays) {
+    const students = await getStudentsForActivity(a.id);
+    if (!students.length) continue;
+    const map = await getAttendanceMap(a.id, today, students.map((s) => s.id));
+    const recorded = students.filter((s) => map[s.id] && map[s.id].status).length;
+    if (recorded < students.length) due.push({ activity: a, total: students.length, recorded });
+  }
+
+  if (!todays.length) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">🗓️</div>
+        <h3>No activities today</h3>
+        <p>Nothing is scheduled for today, so there's nothing to take attendance for.</p>
+      </div>`;
+    return;
+  }
+  if (!due.length) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">🎉</div>
+        <h3>All caught up</h3>
+        <p>Attendance has been recorded for all ${todays.length} activit${todays.length === 1 ? "y" : "ies"} scheduled today.</p>
+      </div>`;
+    return;
+  }
+
+  // Most urgent first: entirely untaken, then partial, then by time / name.
+  due.sort(
+    (x, y) =>
+      x.recorded - y.recorded ||
+      (x.activity.time || "").localeCompare(y.activity.time || "") ||
+      (x.activity.name || "").localeCompare(y.activity.name || "")
+  );
+
+  container.innerHTML = `
+    <div class="table-card">
+      <table class="data-table">
+        <thead><tr><th>Activity</th><th>Type</th><th>Time</th><th>Teacher(s)</th><th>Attendance</th></tr></thead>
+        <tbody>${due
+          .map(({ activity: a, total, recorded }) => {
+            const teachers = activityTeacherNames(a).join(", ");
+            return `<tr>
+              <td class="cell-strong">${escapeHtml(a.name)}</td>
+              <td><span class="badge badge--${a.type === "CCA" ? "cca" : "eca"}">${escapeHtml(a.type || "CCA")}</span></td>
+              <td>${escapeHtml(a.time || "—")}</td>
+              <td>${escapeHtml(teachers || "—")}</td>
+              <td>${
+                recorded === 0
+                  ? `<span class="badge badge--absent-invalid">Not taken</span>`
+                  : `<span class="badge badge--late">${recorded}/${total} recorded</span>`
+              }</td>
+            </tr>`;
+          })
+          .join("")}
+        </tbody>
+      </table>
+    </div>
+    <p class="table-hint">${due.length} of ${todays.length} scheduled activit${todays.length === 1 ? "y" : "ies"} today ${due.length === 1 ? "still needs" : "still need"} attendance. Activities with no enrolled students are not shown.</p>`;
 }
 
 // ---------------------------------------------------------------------------
