@@ -39,6 +39,8 @@ import {
   friendlyError,
 } from "./ui.js";
 import { openImportDialog } from "./import.js";
+import { sendEmail, getGmailToken } from "./firebase.js";
+import { CONFIG } from "./config.js";
 
 export async function renderAdminView(container, headerEl, initialTab = "activities") {
   headerEl.innerHTML = `
@@ -130,12 +132,19 @@ export async function renderPendingView(container, headerEl) {
   );
 
   container.innerHTML = `
+    <div class="table-toolbar">
+      <p class="table-hint">${due.length} of ${todays.length} scheduled activit${todays.length === 1 ? "y" : "ies"} today ${due.length === 1 ? "still needs" : "still need"} attendance. Activities with no enrolled students are not shown. Reminders are sent from your own email address.</p>
+      <div class="toolbar-actions">
+        <button class="btn btn--primary" id="btn-remind-all" type="button">✉ Remind all</button>
+      </div>
+    </div>
     <div class="table-card">
       <table class="data-table">
-        <thead><tr><th>Activity</th><th>Type</th><th>Time</th><th>Teacher(s)</th><th>Attendance</th></tr></thead>
+        <thead><tr><th>Activity</th><th>Type</th><th>Time</th><th>Teacher(s)</th><th>Attendance</th><th class="th-actions">Actions</th></tr></thead>
         <tbody>${due
           .map(({ activity: a, total, recorded }) => {
             const teachers = activityTeacherNames(a).join(", ");
+            const teacherEmails = activityTeacherEmails(a);
             return `<tr>
               <td class="cell-strong">${escapeHtml(a.name)}</td>
               <td><span class="badge badge--${a.type === "CCA" ? "cca" : "eca"}">${escapeHtml(a.type || "CCA")}</span></td>
@@ -146,13 +155,129 @@ export async function renderPendingView(container, headerEl) {
                   ? `<span class="badge badge--absent-invalid">Not taken</span>`
                   : `<span class="badge badge--late">${recorded}/${total} recorded</span>`
               }</td>
+              <td class="cell-actions">
+                ${
+                  teacherEmails.length
+                    ? `<button class="btn btn-outline btn-sm" data-act="remind" data-id="${escapeHtml(a.id)}" type="button" title="Email the teacher(s) in charge">✉ Remind</button>`
+                    : `<span class="muted" title="No teacher assigned">—</span>`
+                }
+              </td>
             </tr>`;
           })
           .join("")}
         </tbody>
       </table>
-    </div>
-    <p class="table-hint">${due.length} of ${todays.length} scheduled activit${todays.length === 1 ? "y" : "ies"} today ${due.length === 1 ? "still needs" : "still need"} attendance. Activities with no enrolled students are not shown.</p>`;
+    </div>`;
+
+  $("#btn-remind-all").addEventListener("click", async () => {
+    const ok = await confirmDialog({
+      title: "Remind all teachers?",
+      message: `Send a reminder email to every teacher in charge of the ${due.length} activit${due.length === 1 ? "y" : "ies"} still missing attendance today?`,
+      confirmLabel: "Send reminders",
+    });
+    if (ok) remindTeachers(due, $("#btn-remind-all"), container);
+  });
+  const tbody = container.querySelector("tbody");
+  tbody.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-act='remind']");
+    if (!btn) return;
+    const item = due.find((d) => d.activity.id === btn.dataset.id);
+    if (item) remindTeachers([item], btn, container);
+  });
+}
+
+// ---------------------------------------------------------------------------
+//  Reminder emails (admin → teachers who haven't taken attendance)
+// ---------------------------------------------------------------------------
+function reminderSubject(count) {
+  return `[${CONFIG.schoolName}] Attendance reminder — ${count === 1 ? "1 activity" : `${count} activities`} (${fmtDateLabel(todayStr())})`;
+}
+
+function reminderHtml(adminName, activities) {
+  const list = activities
+    .map((a) => `<li><strong>${escapeHtml(a.name)}</strong> (${escapeHtml(a.type || "CCA")}${a.time ? ` · ${escapeHtml(a.time)}` : ""})</li>`)
+    .join("");
+  return `
+    <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#1f2430">
+      <h2 style="color:#3747c9">Attendance reminder</h2>
+      <p>Hi,</p>
+      <p>This is a reminder that attendance has not been fully recorded yet for the following activit${activities.length === 1 ? "y" : "ies"} on <strong>${escapeHtml(fmtDateLabel(todayStr()))}</strong>:</p>
+      <ul>${list}</ul>
+      <p>Please open the CCA–ECA Attendance app and complete the register at your earliest convenience. Thank you!</p>
+      <p>— ${escapeHtml(adminName || "School admin")}, ${escapeHtml(CONFIG.schoolName)}</p>
+      <hr style="border:none;border-top:1px solid #e4e8f2">
+      <p style="color:#6b7280;font-size:12px">Sent via the ${escapeHtml(CONFIG.schoolName)} CCA–ECA attendance system.</p>
+    </div>`;
+}
+
+/**
+ * Email reminder(s) to the teachers in charge of the given due items.
+ * One email per teacher, covering all their pending activities.
+ */
+async function remindTeachers(items, btn, container) {
+  const byTeacher = new Map();
+  for (const { activity } of items) {
+    const emails = activityTeacherEmails(activity);
+    const names = activityTeacherNames(activity);
+    emails.forEach((email, i) => {
+      if (!byTeacher.has(email)) byTeacher.set(email, { name: names[i] || email, activities: [] });
+      byTeacher.get(email).activities.push({ name: activity.name, type: activity.type, time: activity.time });
+    });
+  }
+
+  if (!byTeacher.size) {
+    toast("None of these activities have a teacher assigned.", "info");
+    return;
+  }
+
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spinner spinner--sm"></span> Sending…`;
+  let sent = 0;
+  const failed = [];
+  try {
+    for (const [email, t] of byTeacher) {
+      try {
+        await sendEmail({
+          from: session.email,
+          to: email,
+          subject: reminderSubject(t.activities.length),
+          html: reminderHtml(session.name, t.activities),
+        });
+        sent++;
+      } catch (err) {
+        if (err.code === 403 || /permission/i.test(err.message)) throw err; // stop — needs re-grant
+        failed.push(t.name);
+      }
+    }
+    if (sent) toast(sent === 1 ? "Reminder sent" : `Reminders sent to ${sent} teachers`, "success");
+    if (failed.length) toast(`Couldn't reach: ${failed.join(", ")}`, "error");
+  } catch (err) {
+    showEmailPermissionBanner(err, container);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = original;
+  }
+}
+
+function showEmailPermissionBanner(err, container) {
+  if ($("#pending-perm")) return;
+  const banner = document.createElement("div");
+  banner.id = "pending-perm";
+  banner.className = "card";
+  banner.innerHTML = `
+    <h3 style="margin:0 0 6px;font-size:15px;color:#b91c1c">Email permission needed</h3>
+    <p style="margin:0 0 12px;font-size:13.5px;color:var(--text-2)">${escapeHtml(err.message || "Google could not send the email.")} Click below to grant the send-email permission, then press Remind again.</p>
+    <button class="btn btn--primary btn-sm" id="btn-grant-email" type="button">🔑 Grant email permission</button>`;
+  (container || document.querySelector("#view-content") || document.body).appendChild(banner);
+  $("#btn-grant-email").addEventListener("click", async () => {
+    try {
+      await getGmailToken({ force: true, consent: true });
+      toast("Permission granted — press Remind again.", "success");
+    } catch (e) {
+      toast(e.message || "Permission not granted.", "error");
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
