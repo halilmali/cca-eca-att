@@ -4,12 +4,14 @@
 import { session } from "./auth.js";
 import {
   listActivities,
+  listActivitiesByTeacher,
   activityTeacherEmails,
   getStudentsForActivity,
   getAttendanceMap,
   getActivityAttendance,
   getStudentsByIds,
   saveAttendance,
+  saveAttendanceBatch,
   deleteAttendanceFor,
 } from "./data.js";
 import {
@@ -42,7 +44,7 @@ export async function renderAttendanceView(container, headerEl) {
 
   showLoading(container, "Loading today's sessions…");
 
-  const all = await listActivities();
+  const all = await listActivitiesByTeacher(session.email);
   const mine = all.filter((a) => activityTeacherEmails(a).includes(session.email));
   const todays = mine.filter((a) => (a.days || []).includes(todayDayNum()));
 
@@ -212,14 +214,16 @@ async function renderActivityCard(container, activity) {
     if (card.dataset.saving) return;
     card.dataset.saving = "1";
     try {
+      const writes = students.map((s) => ({
+        studentId: s.id,
+        status,
+        reason: reason || null,
+        note: note || null,
+        recordedByEmail: session.email,
+        recordedByName: session.name,
+      }));
+      await saveAttendanceBatch(activity.id, date, writes);
       for (const s of students) {
-        await saveAttendance(activity.id, s.id, date, {
-          status,
-          reason: reason || null,
-          note: note || null,
-          recordedByEmail: session.email,
-          recordedByName: session.name,
-        });
         state.set(s.id, { status, reason: reason || "", note: note || "", notifiedTo: state.get(s.id)?.notifiedTo || [] });
       }
       refresh();
@@ -333,7 +337,7 @@ export async function renderHistoryView(container, headerEl) {
 
   showLoading(container, "Loading your records…");
 
-  const mine = (await listActivities()).filter((a) => activityTeacherEmails(a).includes(session.email));
+  const mine = (await listActivitiesByTeacher(session.email)).filter((a) => activityTeacherEmails(a).includes(session.email));
   if (!mine.length) {
     container.innerHTML = `
       <div class="empty-state">

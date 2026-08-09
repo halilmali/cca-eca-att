@@ -152,6 +152,24 @@ export async function listActivities() {
     .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 }
 
+/**
+ * Activities taught by an email. Uses an array-contains query on `teacherIds`
+ * to avoid downloading every activity. Falls back to a legacy `teacherId` match
+ * because older activity docs store a single teacher as a scalar string.
+ */
+export async function listActivitiesByTeacher(email) {
+  const byArray = await getDocs(query(activitiesCol, where("teacherIds", "array-contains", email)));
+  const byLegacy = await getDocs(query(activitiesCol, where("teacherId", "==", email)));
+  const seen = new Set();
+  const out = [];
+  for (const snap of [...byArray.docs, ...byLegacy.docs]) {
+    if (seen.has(snap.id)) continue;
+    seen.add(snap.id);
+    out.push({ id: snap.id, ...snap.data() });
+  }
+  return out.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+}
+
 export async function getActivity(id) {
   if (!id) return null;
   const snap = await getDoc(doc(activitiesCol, id));
@@ -316,6 +334,28 @@ export async function saveAttendance(activityId, studentId, date, payload) {
     },
     { merge: true }
   );
+}
+
+/**
+ * Batch-write attendance records for many students in a single Firestore commit.
+ * Falls back to chunked commits of 500 writes (the Firestore batch limit).
+ * Saves one network round-trip when marking entire rosters present/absent.
+ */
+export async function saveAttendanceBatch(activityId, date, writes) {
+  const chunks = [];
+  for (let i = 0; i < writes.length; i += 500) chunks.push(writes.slice(i, i + 500));
+  for (const chunk of chunks) {
+    const batch = writeBatch(db);
+    for (const w of chunk) {
+      const { studentId, ...payload } = w;
+      batch.set(
+        doc(attendanceCol, attendanceDocId(activityId, date, studentId)),
+        { activityId, studentId, date, ...payload, recordedAt: serverTimestamp() },
+        { merge: true }
+      );
+    }
+    await batch.commit();
+  }
 }
 
 /** Status map for one activity on one date: { studentId: record } */
